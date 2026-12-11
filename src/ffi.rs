@@ -638,6 +638,8 @@ pub unsafe extern "C" fn GifAddExtensionBlock(
 
 /// GifFreeExtensions — free the memory allocated for the extension blocks.
 ///
+/// Intentionally panics on inconsistent pointer/count (e.g., null with non-zero count), unlike C.
+///
 /// # Safety
 ///
 /// `*extension_blocks` must be null or a malloc-allocated array of `*extension_block_count`
@@ -943,9 +945,10 @@ pub unsafe extern "C" fn EGifPutLine(
     let Some(gif) = gif_file else {
         return GIF_ERROR;
     };
+    // Intentionally skips C's `line_len == 0` -> `Image.Width` transform; `(ptr, len)` APIs
+    // should not have such magic (undocumented) behavior for `len` (`<= 0` maps to empty).
     let len = if line_len <= 0 { 0 } else { line_len as usize };
     // SAFETY: caller guarantees `line` points to at least `len` bytes.
-    // When len is 0, we pass an empty slice; egif_put_line defaults to Image.Width.
     let line_slice = if len == 0 || line.is_null() {
         &mut []
     } else {
@@ -1118,7 +1121,8 @@ pub unsafe extern "C" fn EGifPutCodeNext(
 
 /// EGifSpew — write an in-core representation of a GIF to the output.
 ///
-/// This is a consume-and-close operation.
+/// This is a consume-and-close operation. Non-null `RasterBits` with dimensions exceeding `65535`
+/// (or overflowing `Width * Height`) intentionally panic (see `README.md`).
 #[unsafe(no_mangle)]
 pub extern "C" fn EGifSpew(
     gif_file: Option<Box<GifFileType>>,

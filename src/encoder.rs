@@ -82,6 +82,7 @@ pub fn egif_open_file_name(
     file_name: &core::ffi::CStr,
     test_existence: bool,
 ) -> Result<Box<GifFileType>, GifError> {
+    // Deliberately requires valid UTF-8; see "Known Differentials" in `README.md`.
     let path = file_name.to_str().map_err(|_| GifError::EOpenFailed)?;
 
     // Open file — match C behavior of O_WRONLY|O_CREAT|(O_EXCL or O_TRUNC)
@@ -356,9 +357,8 @@ pub fn egif_put_line(gif: &mut GifFileType, line: &mut [GifPixelType]) -> Result
         return Err(GifError::ENotWriteable);
     }
 
-    // When line is empty, use Image.Width as the length (matching C behavior).
-    // In C, the caller must provide a buffer of at least Width bytes;
-    // here we create a local zero-filled buffer if the input slice is empty.
+    // Empty slice encodes `Image.Width.max(0)` zeros; we intentionally don't support C's
+    // `line_len == 0` -> `Image.Width` transform on `(ptr, len)` inputs (see `README.md`).
     if line.is_empty() {
         let line_len = gif.Image.Width.max(0) as usize;
         if gif.Private.pixel_count < line_len {
@@ -676,6 +676,8 @@ pub fn egif_spew(gif: &mut GifFileType) -> Result<(), GifError> {
         )?;
 
         // Pre-size the reusable line buffer for this image.
+        // Dimensions > 65535 (or overflowing `Width * Height`) leave `raster_bits()` empty and
+        // intentionally panic on slice indexing below (see `README.md`).
         let w = saved_width as usize;
         line_buf.resize(w, 0);
 

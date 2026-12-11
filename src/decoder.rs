@@ -42,6 +42,7 @@ use safer_cffi::{CBufPtr, CVec, LibcAlloc, OwnedCBufPtr};
 ///
 /// This is the inner logic for `DGifOpenFileName`.
 pub fn dgif_open_file_name(file_name: &core::ffi::CStr) -> Result<Box<GifFileType>, GifError> {
+    // Deliberately requires valid UTF-8; see "Known Differentials" in `README.md`.
     let path = file_name.to_str().map_err(|_| GifError::DOpenFailed)?;
 
     let file = std::fs::File::open(path).map_err(|_| GifError::DOpenFailed)?;
