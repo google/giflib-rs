@@ -823,8 +823,17 @@ pub extern "C" fn EGifCloseFile(
         return GIF_ERROR;
     };
 
-    // Write the terminator on the owned value; Drop cleans up at scope end.
-    if let Err(e) = encoder::egif_close_file(&mut gif) {
+    let result = encoder::egif_close_file(&mut gif);
+
+    // Match C's EGifCloseFile, which drops SColorMap, Image.ColorMap, Private, and GifFileType,
+    // but leaves SavedImages and ExtensionBlocks for the caller on both success and error paths.
+    // Detach after writing the terminator so a write callback still observes the caller's fields.
+    gif.SavedImages = CBufPtr::null();
+    gif.ImageCount = 0;
+    gif.ExtensionBlocks = CBufPtr::null();
+    gif.ExtensionBlockCount = 0;
+
+    if let Err(e) = result {
         if let Some(error) = error {
             *error = e as c_int;
         }
