@@ -33,6 +33,18 @@ to put up guardrails where possible.
    version returns an error code. This typically does not affect Linux-based
    systems, which overcommit memory and then use the OOM Killer instead of
    failing allocations.
+ - **Out-of-range image dimensions**: GIF widths and heights are 16-bit values
+   (`1..=65535`, with `Width * Height` fitting in `c_int`). Passing images with
+   out-of-range dimensions may fail or panic instead of truncating header fields
+   or indexing unchecked memory as in C.
+ - **Non-UTF-8 file paths**: `DGifOpenFileName` and `EGifOpenFileName` require
+   valid UTF-8 paths and return an open error otherwise. Use
+   `DGifOpenFileHandle` / `EGifOpenFileHandle` for arbitrary OS paths.
+ - **`EGifPutLine` with `line_len == 0`**: Unlike C giflib, Rust does not
+   support the `line_len == 0` → `Image.Width` shorthand for reading from `line`
+   (for `line_len <= 0`, it encodes `Image.Width` all-zero pixels instead). APIs
+   accepting `(ptr, len)` pairs should not have such magic (undocumented)
+   behavior for `len`; pass the explicit length.
 
 -----------------
 
