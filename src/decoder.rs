@@ -146,6 +146,9 @@ pub fn dgif_get_screen_desc(gif: &mut GifFileType) -> Result<(), GifError> {
     gif.SBackGroundColor = buf3[1] as GifWord;
     gif.AspectByte = buf3[2];
 
+    // Match C, which overwrites SColorMap without freeing it and leaves the old map to the caller.
+    core::mem::forget(gif.SColorMap.take());
+
     if (buf3[0] & 0x80) != 0 {
         // Global color map present
         let color_count = 1i32 << bits_per_pixel;
