@@ -701,15 +701,6 @@ pub extern "C" fn GifFreeSavedImages(gif_file: Option<&mut GifFileType>) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn openbsd_reallocarray(
-    _optr: *mut c_void,
-    _nmemb: usize,
-    _size: usize,
-) -> *mut c_void {
-    panic!("openbsd_reallocarray is not implemented; use standard allocation functions instead");
-}
-
 // ---------------------------------------------------------------------------
 //  Error API
 // ---------------------------------------------------------------------------
