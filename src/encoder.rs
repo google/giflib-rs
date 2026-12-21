@@ -27,9 +27,9 @@
 
 use crate::c_types::WriteCallback;
 use crate::c_types::{
-    ColorMapObject, ExtensionBlock, GifByteType, GifFileType, GifPixelType, GifWord,
-    GraphicsControlBlock, APPLICATION_EXT_FUNC_CODE, COMMENT_EXT_FUNC_CODE, CONTINUE_EXT_FUNC_CODE,
-    GIF87_STAMP, GIF89_STAMP, GRAPHICS_EXT_FUNC_CODE, NO_TRANSPARENT_COLOR,
+    gcb_user_input_flag, ColorMapObject, ExtensionBlock, GifByteType, GifFileType, GifPixelType,
+    GifWord, GraphicsControlBlock, APPLICATION_EXT_FUNC_CODE, COMMENT_EXT_FUNC_CODE,
+    CONTINUE_EXT_FUNC_CODE, GIF87_STAMP, GIF89_STAMP, GRAPHICS_EXT_FUNC_CODE, NO_TRANSPARENT_COLOR,
     PLAINTEXT_EXT_FUNC_CODE,
 };
 use crate::encoder_lzw;
@@ -194,6 +194,7 @@ pub fn egif_put_screen_desc(
     color_res: c_int,
     background: c_int,
     color_map: Arg<Option<ColorMapObject>>,
+    sort_flag: bool,
 ) -> Result<(), GifError> {
     if gif.Private.screen_desc_written {
         // If already has screen descriptor - something is wrong!
@@ -238,10 +239,8 @@ pub fn egif_put_screen_desc(
     } else {
         0x07 // Default to largest possible
     };
-    if let Some(ref cm) = gif.SColorMap {
-        if cm.SortFlag {
-            packed |= 0x08;
-        }
+    if gif.SColorMap.is_some() && sort_flag {
+        packed |= 0x08;
     }
 
     let buf = [
@@ -546,7 +545,7 @@ pub fn egif_put_code_next_bytes(
 pub fn egif_gcb_to_extension(gcb: &GraphicsControlBlock, ext: &mut [GifByteType; 4]) {
     ext[0] = 0;
     ext[0] |= if gcb.TransparentColor == NO_TRANSPARENT_COLOR { 0x00 } else { 0x01 };
-    ext[0] |= if gcb.UserInputFlag { 0x02 } else { 0x00 };
+    ext[0] |= if gcb_user_input_flag(gcb) { 0x02 } else { 0x00 };
     ext[0] |= ((gcb.DisposalMode & 0x07) << 2) as u8;
     ext[1] = (gcb.DelayTime & 0xff) as u8; // LOBYTE
     ext[2] = ((gcb.DelayTime >> 8) & 0xff) as u8; // HIBYTE
@@ -630,6 +629,7 @@ fn egif_write_extensions(
 /// Matches EGifSpew in C.
 /// Writes an in-core representation of a GIF to the output.
 pub fn egif_spew(gif: &mut GifFileType) -> Result<(), GifError> {
+    let sort_flag = gif.SColorMap.as_deref().is_some_and(ColorMapObject::sort_flag);
     egif_put_screen_desc(
         gif,
         gif.SWidth as c_int,
@@ -637,6 +637,7 @@ pub fn egif_spew(gif: &mut GifFileType) -> Result<(), GifError> {
         gif.SColorResolution as c_int,
         gif.SBackGroundColor as c_int,
         Arg::Current,
+        sort_flag,
     )?;
 
     let mut line_buf: Vec<u8> = Vec::new();
@@ -651,7 +652,7 @@ pub fn egif_spew(gif: &mut GifFileType) -> Result<(), GifError> {
 
         let saved_height = saved.ImageDesc.Height as c_int;
         let saved_width = saved.ImageDesc.Width as c_int;
-        let interlace = saved.ImageDesc.Interlace;
+        let interlace = saved.ImageDesc.interlace();
         let left = saved.ImageDesc.Left as c_int;
         let top = saved.ImageDesc.Top as c_int;
 
@@ -659,7 +660,8 @@ pub fn egif_spew(gif: &mut GifFileType) -> Result<(), GifError> {
         // (saved_images() borrows &gif, but write functions need &mut gif).
         let ext_blocks: Vec<ExtensionBlock> =
             saved.extension_blocks().iter().map(|e| e.clone()).collect();
-        let local_map = saved.ImageDesc.ColorMap.as_deref().cloned();
+        let local_map =
+            saved.ImageDesc.ColorMap.as_deref().map(ColorMapObject::clone_without_sort_flag);
 
         // Write extensions for this image
         egif_write_extensions(gif, &ext_blocks)?;

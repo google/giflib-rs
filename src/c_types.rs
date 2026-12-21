@@ -75,6 +75,33 @@ impl ColorMapObject {
         // SAFETY: the length of `Colors` is `ColorCount`.
         unsafe { self.Colors.with_len_mut(self.ColorCount) }
     }
+
+    /// Reads `SortFlag` as a raw byte and normalizes it to `bool` (`!= 0`).
+    ///
+    /// Reading via `*const u8` avoids Rust's `{0, 1}` validity invariant on `bool` if a C caller
+    /// populated `SortFlag` with a non-`{0, 1}` byte. Callers that must tolerate an uninitialized
+    /// `SortFlag` byte should use [`Self::clone_without_sort_flag`] so `SortFlag` is never read.
+    pub(crate) fn sort_flag(&self) -> bool {
+        // SAFETY: `self` is a valid shared reference to `ColorMapObject`, so
+        // `addr_of!(self.SortFlag)` is non-null, properly aligned for `u8` (alignment 1), and
+        // valid for a 1-byte read (`size_of::<bool>() == 1`). Casting to `*const u8` avoids
+        // Rust's `{0, 1}` validity requirement on `bool` when C callers pass non-canonical bytes.
+        unsafe { core::ptr::addr_of!(self.SortFlag).cast::<u8>().read() != 0 }
+    }
+
+    /// Clones `ColorCount`, `BitsPerPixel`, and `Colors`, resetting `SortFlag` to `false` without
+    /// reading `self.SortFlag`.
+    ///
+    /// Matches C's `GifMakeMapObject(cm->ColorCount, cm->Colors)` and tolerates uninitialized or
+    /// non-`{0, 1}` `SortFlag` bytes from C callers.
+    pub(crate) fn clone_without_sort_flag(&self) -> Self {
+        Self {
+            ColorCount: self.ColorCount,
+            BitsPerPixel: self.BitsPerPixel,
+            SortFlag: false,
+            Colors: OwnedCBufPtr::clone_from_slice(self.colors()),
+        }
+    }
 }
 
 impl Clone for ColorMapObject {
@@ -82,7 +109,7 @@ impl Clone for ColorMapObject {
         Self {
             ColorCount: self.ColorCount,
             BitsPerPixel: self.BitsPerPixel,
-            SortFlag: self.SortFlag,
+            SortFlag: self.sort_flag(),
             Colors: OwnedCBufPtr::clone_from_slice(self.colors()),
         }
     }
@@ -126,7 +153,7 @@ impl ColorMapObject {
 // ---------------------------------------------------------------------------
 
 #[repr(C)]
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct GifImageDesc {
     pub Left: GifWord,
     pub Top: GifWord,
@@ -134,6 +161,39 @@ pub struct GifImageDesc {
     pub Height: GifWord,
     pub Interlace: bool,
     pub ColorMap: Option<Box<ColorMapObject>>,
+}
+
+impl GifImageDesc {
+    /// Reads `Interlace` as a raw byte and normalizes it to `bool` (`!= 0`).
+    pub(crate) fn interlace(&self) -> bool {
+        // SAFETY: `self` is a valid shared reference to `GifImageDesc`, so
+        // `addr_of!(self.Interlace)` is non-null, properly aligned for `u8` (alignment 1), and
+        // valid for a 1-byte read (`size_of::<bool>() == 1`). Casting to `*const u8` avoids
+        // Rust's `{0, 1}` validity requirement on `bool` when C callers pass non-canonical bytes.
+        unsafe { core::ptr::addr_of!(self.Interlace).cast::<u8>().read() != 0 }
+    }
+}
+
+impl Clone for GifImageDesc {
+    fn clone(&self) -> Self {
+        Self {
+            Left: self.Left,
+            Top: self.Top,
+            Width: self.Width,
+            Height: self.Height,
+            Interlace: self.interlace(),
+            ColorMap: self.ColorMap.as_deref().map(|cm| Box::new(cm.clone_without_sort_flag())),
+        }
+    }
+}
+
+/// Reads `GraphicsControlBlock::UserInputFlag` as a raw byte and normalizes it to `bool` (`!= 0`).
+pub(crate) fn gcb_user_input_flag(gcb: &GraphicsControlBlock) -> bool {
+    // SAFETY: `gcb` is a valid shared reference to `GraphicsControlBlock`, so
+    // `addr_of!(gcb.UserInputFlag)` is non-null, properly aligned for `u8` (alignment 1), and
+    // valid for a 1-byte read (`size_of::<bool>() == 1`). Casting to `*const u8` avoids Rust's
+    // `{0, 1}` validity requirement on `bool` when C callers pass non-canonical bytes.
+    unsafe { core::ptr::addr_of!(gcb.UserInputFlag).cast::<u8>().read() != 0 }
 }
 
 // ---------------------------------------------------------------------------

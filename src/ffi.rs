@@ -39,7 +39,7 @@ use crate::font;
 use crate::quantize;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr;
-use safer_cffi::{CBufPtr, CStrRef, OwnedCBufPtr};
+use safer_cffi::{CBufPtr, CStrRef};
 
 // ---------------------------------------------------------------------------
 //  Open
@@ -865,8 +865,9 @@ pub extern "C" fn EGifSetGifVersion(gif_file: Option<&mut GifFileType>, gif89: b
 ///
 /// # Safety
 ///
-/// `color_map` must be null or point to a valid `ColorMapObject`. It may be one of `gif_file`'s
-/// own maps, e.g. `gif_file->SColorMap` or `gif_file->Image.ColorMap`.
+/// `color_map` must be null or point to a `ColorMapObject` with valid `ColorCount`, `BitsPerPixel`,
+/// `Colors`, and an initialized `SortFlag` byte. It may be one of `gif_file`'s own maps, e.g.
+/// `gif_file->SColorMap` or `gif_file->Image.ColorMap`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn EGifPutScreenDesc(
     gif_file: Option<&mut GifFileType>,
@@ -882,16 +883,32 @@ pub unsafe extern "C" fn EGifPutScreenDesc(
     // C callers may pass `gif->SColorMap` back in, which `egif_put_screen_desc` would otherwise
     // replace. `color_map` is a raw pointer because a reference parameter must stay valid until
     // the function returns.
-    let color_map = if gif.SColorMap.as_deref().is_some_and(|stored| ptr::eq(stored, color_map)) {
-        encoder::Arg::Current
-    } else {
-        // SAFETY: the caller guarantees that `color_map` is null or points to a valid
-        // `ColorMapObject`. It may be owned by `gif` (e.g. `gif->Image.ColorMap`), so the
-        // reference only lives for the copy, before `gif` is used again.
-        encoder::Arg::New(unsafe { color_map.as_ref() }.cloned())
-    };
-    let r =
-        encoder::egif_put_screen_desc(gif, width, height, color_resolution, background, color_map);
+    let (color_map, sort_flag) =
+        if gif.SColorMap.as_deref().is_some_and(|stored| ptr::eq(stored, color_map)) {
+            let sort_flag = gif.SColorMap.as_deref().is_some_and(ColorMapObject::sort_flag);
+            (encoder::Arg::Current, sort_flag)
+        } else {
+            // SAFETY: the caller guarantees that `color_map` is null or points to a
+            // `ColorMapObject` with valid `ColorCount`, `BitsPerPixel`, `Colors`, and an
+            // initialized `SortFlag` byte. It may be owned by `gif` (e.g. `gif->Image.ColorMap`),
+            // so the reference only lives for the copy, before `gif` is used again. Reading
+            // `SortFlag` as a raw byte via `sort_flag()` avoids Rust `bool` validity UB on
+            // non-`{0, 1}` bytes, and `clone_without_sort_flag()` sets `SortFlag: false`
+            // (matching C's `GifMakeMapObject`), preventing niche corruption in
+            // `Arg<Option<ColorMapObject>>`.
+            let cm = unsafe { color_map.as_ref() };
+            let sort_flag = cm.is_some_and(ColorMapObject::sort_flag);
+            (encoder::Arg::New(cm.map(ColorMapObject::clone_without_sort_flag)), sort_flag)
+        };
+    let r = encoder::egif_put_screen_desc(
+        gif,
+        width,
+        height,
+        color_resolution,
+        background,
+        color_map,
+        sort_flag,
+    );
     gif.result_to_status(r)
 }
 
@@ -929,12 +946,9 @@ pub unsafe extern "C" fn EGifPutImageDesc(
             // read in C), so we copy only the initialized fields.
             // Partially uninit references are not UB as long as uninitialized fields are not
             // read, cf. https://github.com/rust-lang/unsafe-code-guidelines/issues/414.
-            encoder::Arg::New(unsafe { color_map.as_ref() }.map(|cm| ColorMapObject {
-                ColorCount: cm.ColorCount,
-                BitsPerPixel: cm.BitsPerPixel,
-                SortFlag: false,
-                Colors: OwnedCBufPtr::clone_from_slice(cm.colors()),
-            }))
+            encoder::Arg::New(
+                unsafe { color_map.as_ref() }.map(ColorMapObject::clone_without_sort_flag),
+            )
         };
     let r = encoder::egif_put_image_desc(gif, left, top, width, height, interlace, color_map);
     gif.result_to_status(r)
